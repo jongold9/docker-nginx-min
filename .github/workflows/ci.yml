@@ -3,9 +3,15 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "23 5 * * 1" # new vulnerabilities appear without any commit
 
 permissions:
   contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/nginx-min
+  GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77 # v0.124.0
 
 jobs:
   test:
@@ -22,3 +28,108 @@ jobs:
           docker compose up -d --build
           curl -sf --retry 5 --retry-all-errors http://localhost:8080/ >/dev/null
           docker compose down
+
+  vulnerabilities:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The scan must find the known holes of an old nginx and an old musl
+        run: |
+          NGINX_VERSION=1.20.0 MUSL_VERSION=1.2.2-r0 ./sbom.sh > old.json
+          docker run --rm -v "$PWD:/scan:ro" "$GRYPE" sbom:/scan/old.json -q > old.txt
+          grep -q CVE-2021-23017 old.txt
+          grep -q CVE-2023-44487 old.txt
+          grep -q CVE-2025-26519 old.txt
+      - name: Scan the versions in the image
+        run: |
+          ./sbom.sh > sbom.json
+          docker run --rm -v "$PWD:/scan:ro" "$GRYPE" sbom:/scan/sbom.json --fail-on medium
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, vulnerabilities]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false # signed separately below
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+      - run: ./sbom.sh > sbom.json
+      - name: Sign where and from which commit the image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Sign the component list
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.json
+          push-to-registry: true
+
+  # The published image is a separate build, so it gets the same tests before it becomes "latest".
+  release:
+    needs: publish
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: |
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY"
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" --predicate-type https://cyclonedx.org/bom
+          docker pull -q "$IMAGE@$DIGEST"
+          ./test.sh "$IMAGE@$DIGEST"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+
+  latest:
+    needs: [publish, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: |
+          version=$(sed -n 's/^ARG NGINX_VERSION=//p' Dockerfile)
+          docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$version" "$IMAGE@$DIGEST"
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
