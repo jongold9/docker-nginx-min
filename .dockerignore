@@ -1,8 +1,7 @@
 .git
-.gitignore
-.dockerignore
-docker-compose.yml
-README.md
+.github
 *.md
+*.sh
+docker-compose.yml
 .DS_Store
 .env*

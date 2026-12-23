@@ -1,61 +1,50 @@
 # nginx-min
 
-Minimal Docker image with nginx (~3 MB). Static binary, stripped and UPX-compressed, on a `scratch` base — no OS, no shell, no extra packages.
+[![CI](https://github.com/jongold9/docker-nginx-min/actions/workflows/ci.yml/badge.svg)](https://github.com/jongold9/docker-nginx-min/actions/workflows/ci.yml)
 
-## Structure
+A 224 KB nginx image for static sites: one static binary on an empty (`scratch`) base.
 
-```
-.
-├── Dockerfile        # Two-stage build: Alpine → scratch
-├── nginx.conf        # Minimal nginx config
-├── docker-compose.yml
-└── html/
-    └── index.html    # Static site
-```
-
-## Usage
-
-```bash
-# Compose
-docker compose up -d
-
-# Manual
-docker build -t nginx-min .
-docker run -p 8080:80 nginx-min
-```
-
-Open: http://localhost:8080
-
-## How it works
-
-Two-stage build:
-
-1. **builder** — Alpine compiles nginx with static linking (`-static`)
-2. **scratch** — only the binary + config, no OS
-
-Disabled modules: uwsgi, scgi, fastcgi, grpc, memcached, auth_basic, mail.  
-Enabled: http, ssl, proxy.
-
-## Size comparison
-
-| Image | Size |
+| Image (arm64) | Download size |
 |---|---|
-| `nginx:latest` | ~190 MB |
-| `nginx:alpine` | ~25 MB |
-| **nginx-min** | **~3 MB** |
+| `nginx:stable` | 62.0 MB |
+| `nginx:stable-alpine` | 28.7 MB |
+| `nginx:stable-alpine-slim` | 8.9 MB |
+| **nginx-min** | **0.22 MB** |
 
-### Optimization history
+Compressed layer sizes, measured in December 2026.
 
-| Step | Size | Change |
-|---|---|---|
-| Initial (static binary, scratch base) | ~8 MB | multi-stage build, static linking, `scratch` final stage |
-| Strip + drop unused files | ~6.5 MB | `strip` on binary, removed unused fastcgi/uwsgi/scgi conf files and default html |
-| UPX compression | **~3 MB** | `upx --best --lzma` on stripped binary |
-
-## Configuration
-
-To change port or root directory — edit `nginx.conf` and rebuild.
+## Run
 
 ```bash
-docker build --build-arg NGINX_VERSION=1.26.2 -t nginx-min .
+docker compose up -d --build   # http://localhost:8080
+./test.sh docker-nginx-min-nginx
 ```
+
+Put your site in `html/` and rebuild.
+
+## How it got this small
+
+| Step | Download size |
+|---|---|
+| Static nginx with OpenSSL, PCRE, zlib and proxy, stripped, UPX | 1,449 KB |
+| Drop those libraries and every module a static site does not use; `-Os`, LTO, `--gc-sections`; no UPX | 291 KB |
+| Compress the binary with UPX | 225 KB |
+
+UPX trades memory for size: about 1.8 MB instead of 1.3 MB at idle.
+Some security tools also flag UPX binaries. To turn it off:
+
+```bash
+docker build --build-arg USE_UPX=0 -t nginx-min .
+```
+
+## Security
+
+- Runs as UID 65534 on an unprivileged port.
+- Works with a read-only filesystem, no capabilities and `no-new-privileges`. Compose and the tests use these settings.
+- No shell or package manager in the image.
+- The nginx source is verified by SHA-256.
+
+## What it cannot do
+
+- No TLS, gzip, proxying, redirects or `rewrite`. Run it behind a load balancer or CDN that handles TLS and compression.
+- Image scanners cannot see the nginx version in a `scratch` image. Watch the [nginx security advisories](https://nginx.org/en/security_advisories.html) and update `NGINX_VERSION` and `NGINX_SHA256` together.

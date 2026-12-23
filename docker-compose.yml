@@ -2,5 +2,11 @@ services:
   nginx:
     build: .
     ports:
-      - "8080:80"
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:uid=65534,gid=65534
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges
     restart: unless-stopped

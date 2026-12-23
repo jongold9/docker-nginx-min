@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t nginx-min .
+      - run: ./test.sh nginx-min
+      - name: Same tests through Compose settings
+        run: |
+          docker compose up -d --build
+          curl -sf --retry 5 --retry-all-errors http://localhost:8080/ >/dev/null
+          docker compose down
