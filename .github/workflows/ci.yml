@@ -43,6 +43,7 @@ jobs:
       - name: Scan the versions in the image
         run: |
           ./sbom.sh > sbom.json
+          jq -e '.bomFormat and .serialNumber and .specVersion' sbom.json # needed for signing
           docker run --rm -v "$PWD:/scan:ro" "$GRYPE" sbom:/scan/sbom.json --fail-on medium
 
   publish:

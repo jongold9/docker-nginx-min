@@ -16,6 +16,7 @@ cat <<EOF
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
+  "serialNumber": "urn:uuid:$(uuidgen | tr '[:upper:]' '[:lower:]')",
   "version": 1,
   "metadata": {"component": {"type": "container", "name": "nginx-min", "version": "$nginx"}},
   "components": [
