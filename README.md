@@ -4,14 +4,17 @@
 
 A 224 KB nginx image for static sites: one static binary on an empty (`scratch`) base.
 
-| Image (arm64) | Download size |
-|---|---|
-| `nginx:stable` | 62.0 MB |
-| `nginx:stable-alpine` | 28.7 MB |
-| `nginx:stable-alpine-slim` | 8.9 MB |
-| **nginx-min** | **0.22 MB** |
+| Image (arm64) | Download size | On disk |
+|---|---|---|
+| `nginx:stable` | 62.0 MB | 261 MB |
+| `nginx:stable-alpine` | 28.7 MB | 102 MB |
+| `nginx:stable-alpine-slim` | 8.9 MB | 30.5 MB |
+| **nginx-min** | **224 KB** | **500 KB** |
 
-Compressed layer sizes, measured in December 2026.
+**Download size** is the compressed image pulled from a registry.
+**On disk** is `DISK USAGE` in `docker images`: Docker (containerd image store) keeps both the compressed image and its unpacked files. For nginx-min that is 225 KB + 275 KB.
+
+Measured in December 2026.
 
 ## Run
 
